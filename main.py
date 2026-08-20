@@ -21,25 +21,30 @@ inngest_client = inngest.Inngest(
 
 @inngest_client.create_function(
         fn_id = "make-report",
-        trigger = inngest.TriggerEvent(event = "report/requested"))
-
+        trigger = inngest.TriggerEvent(event = "report/requested"),
+        retries = 2
+    )
 
 async def make_report(ctx: inngest.Context) -> dict:
     report_id = str(ctx.event.data["id"])
-    topic = ctx.event.data["topic"]
+    topic = str(ctx.event.data["topic"])
+
     await ctx.step.sleep("do-the-slow-work", timedelta(seconds=8))
 
     async def build_report():
+        if topic.strip().lower() == "fail":
+            raise RuntimeError("The report oven is broken!")
         reports_db[report_id]["status"] = "done"
         reports_db[report_id]["result"] = f"Report on {topic} ready."
         return reports_db[report_id]
     return await ctx.step.run("build-report", build_report)
 
-
 inngest.fast_api.serve(app, inngest_client, [make_report])
 
 @app.post("/reports", status_code=status.HTTP_202_ACCEPTED)
 async def create_reports(payload: CreateReportRequest):
+    if not payload.topic or payload.topic.strip() == "":
+        raise HTTPException(status_code=400, detail="Topic must not be empty.")
     report_id = str(uuid.uuid4())
     reports_db[report_id] = {
         "id": report_id,
@@ -60,10 +65,6 @@ def get_report(report_id: str):
         raise HTTPException(status_code=404, detail="Not found")
     return reports_db[report_id]
 
-
 @app.get("/health")
 def get_health():
     return {"status":"ok"}
-
-
-
