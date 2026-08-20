@@ -25,6 +25,7 @@ inngest_client = inngest.Inngest(
         retries = 2
     )
 
+
 async def make_report(ctx: inngest.Context) -> dict:
     report_id = str(ctx.event.data["id"])
     topic = str(ctx.event.data["topic"])
@@ -39,7 +40,6 @@ async def make_report(ctx: inngest.Context) -> dict:
         return reports_db[report_id]
     return await ctx.step.run("build-report", build_report)
 
-inngest.fast_api.serve(app, inngest_client, [make_report])
 
 @app.post("/reports", status_code=status.HTTP_202_ACCEPTED)
 async def create_reports(payload: CreateReportRequest):
@@ -59,11 +59,26 @@ async def create_reports(payload: CreateReportRequest):
     )
     return {"id": report_id, "status": "pending"}
 
+
 @app.get("/reports/{report_id}", status_code=status.HTTP_200_OK)
 def get_report(report_id: str):
     if report_id not in reports_db:
         raise HTTPException(status_code=404, detail="Not found")
     return reports_db[report_id]
+
+
+@inngest_client.create_function(
+        fn_id="heartbeat",
+        trigger=inngest.TriggerCron(cron="* * * * *"))
+async def heartbeat(ctx: inngest.Context) -> None:
+    async def log_summary():
+        pending = sum(1 for r in reports_db.values() if r["status"] == "pending")
+        done = sum(1 for r in reports_db.values() if r["status"] == "done")
+        print(f"[CRON HEARTBEAT] Reports summary -> Pending: {pending}, Done: {done}")
+
+    await ctx.step.run("log-summary", log_summary)
+
+inngest.fast_api.serve(app, inngest_client, [make_report, heartbeat])
 
 @app.get("/health")
 def get_health():
